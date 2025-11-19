@@ -1,0 +1,68 @@
+import json
+import os
+import requests
+from flask import Flask, request, jsonify
+
+# ================================================================
+# 【設定區】從環境變數中讀取您的 Telegram Bot Token 和 Chat ID
+# ================================================================
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "YOUR_TELEGRAM_BOT_TOKEN_HERE")
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "YOUR_TELEGRAM_CHAT_ID_HERE")
+TELEGRAM_API_URL = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+
+app = Flask(__name__)
+
+def send_telegram_message(message_text):
+    """將訊息發送到您的 Telegram 聊天室。"""
+    payload = {
+        'chat_id': TELEGRAM_CHAT_ID,
+        'text': message_text,
+        'parse_mode': 'Markdown'
+    }
+
+    try:
+        response = requests.post(TELEGRAM_API_URL, data=payload)
+        response.raise_for_status() 
+        return response.json().get('ok', False)
+    except requests.exceptions.RequestException as e:
+        print(f"【Telegram 發送失敗】錯誤: {e}")
+        return False
+
+@app.route('/sms_webhook', methods=['POST'])
+def sms_webhook_receiver():
+    """接收外部簡訊轉發服務的 POST 請求。"""
+    try:
+        data = request.get_json(silent=True) or request.form
+        sms_content = data.get('sms_content')
+        sender = data.get('from_number', '未知發送者')
+
+        if not sms_content:
+            return jsonify({"status": "error", "message": "Missing sms_content field"}), 400
+
+        telegram_message = f"""
+*【🔔 新簡訊通知 🔔】*
+
+*發送者:* `{sender}`
+*內容:* ```
+{sms_content}
+```"""
+        
+        success = send_telegram_message(telegram_message.strip())
+        if success:
+            print(f"【成功】已從 {sender} 轉發簡訊至 Telegram。")
+            return jsonify({"status": "success", "message": "Message relayed to Telegram"}), 200
+        else:
+            return jsonify({"status": "error", "message": "Failed to send message via Telegram API"}), 500
+    except Exception as e:
+        print(f"【伺服器錯誤】處理 Webhook 時發生例外: {e}")
+        return jsonify({"status": "error", "message": f"Server error: {str(e)}"}), 500
+
+@app.route('/')
+def index():
+    """首頁路由，可以加上一些介紹或使用說明"""
+    return "Welcome to the SMS Webhook Receiver!"
+
+if __name__ == '__main__':
+    # 啟動 Flask 應用
+    port = int(os.environ.get('PORT', 5000))
+    app.run(host='0.0.0.0', port=port)

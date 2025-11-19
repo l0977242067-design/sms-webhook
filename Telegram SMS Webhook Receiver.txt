@@ -1,0 +1,100 @@
+# 這是使用 Python Flask 框架建立的 Webhook 接收器，
+# 它的作用是接收外部服務（例如 SMS 轉發 App 或 Twilio）發送的簡訊內容，
+# 然後將這些內容通過 Telegram API 轉發到您的聊天室。
+
+import json
+import os
+import requests
+from flask import Flask, request, jsonify
+
+# =======================================================================
+# 【設定區】請填寫您的 Telegram Bot Token 和 Chat ID
+# =======================================================================
+
+# 步驟 1: 取得您的 Bot Token (由 @BotFather 提供)
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "YOUR_TELEGRAM_BOT_TOKEN_HERE")
+
+# 步驟 2: 取得您的 Chat ID
+# 提示: 您可以先對您的 Bot 發送一條訊息，然後用瀏覽器訪問：
+# https://api.telegram.org/bot<您的TOKEN>/getUpdates
+# 查找結果中的 "chat" -> "id" 欄位即可找到您的 Chat ID。
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "YOUR_TELEGRAM_CHAT_ID_HERE")
+
+# 預設 Webhook 接收的 API URL
+TELEGRAM_API_URL = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+
+app = Flask(__name__)
+
+def send_telegram_message(message_text):
+    """將訊息發送到您的 Telegram 聊天室。"""
+    if TELEGRAM_BOT_TOKEN == "YOUR_TELEGRAM_BOT_TOKEN_HERE" or TELEGRAM_CHAT_ID == "YOUR_TELEGRAM_CHAT_ID_HERE":
+        print("【錯誤】請先設定 TELEGRAM_BOT_TOKEN 和 TELEGRAM_CHAT_ID！")
+        return False
+
+    payload = {
+        'chat_id': TELEGRAM_CHAT_ID,
+        'text': message_text,
+        'parse_mode': 'Markdown'
+    }
+
+    try:
+        response = requests.post(TELEGRAM_API_URL, data=payload)
+        response.raise_for_status() # 如果響應狀態碼不是 200，則拋出 HTTPError
+        return response.json().get('ok', False)
+    except requests.exceptions.RequestException as e:
+        print(f"【Telegram 發送失敗】錯誤: {e}")
+        return False
+
+@app.route('/sms_webhook', methods=['POST'])
+def sms_webhook_receiver():
+    """
+    這個路由是用來接收外部簡訊轉發服務的 POST 請求。
+    外部服務必須將簡訊內容放在一個名為 'sms_content' 的欄位中。
+    """
+    try:
+        # 嘗試從 JSON payload 中獲取數據
+        data = request.get_json(silent=True)
+        
+        # 如果不是 JSON，則嘗試從表單數據中獲取（如 Twilio 或一般表單發送）
+        if data is None:
+            data = request.form
+
+        # 這裡假設外部服務將簡訊內容放在 'sms_content' 這個鍵中
+        sms_content = data.get('sms_content')
+        
+        # 許多服務也會提供發送者號碼，我們一起獲取
+        sender = data.get('from_number', '未知發送者')
+
+        if not sms_content:
+            # 如果沒有收到簡訊內容，則記錄錯誤
+            print("【警告】收到 Webhook 請求但缺少 'sms_content' 欄位。")
+            return jsonify({"status": "error", "message": "Missing sms_content field"}), 400
+
+        # ===============================================================
+        # 【訊息格式化】您可以根據需要修改轉發到 Telegram 的訊息格式
+        # ===============================================================
+        telegram_message = f"""
+*【🔔 新簡訊通知 🔔】*
+
+*發送者:* `{sender}`
+*內容:* ```
+{sms_content}
+
+"""
+# 呼叫 Telegram API 發送訊息
+success = send_telegram_message(telegram_message.strip())
+if success:
+print(f"【成功】已從 {sender} 轉發簡訊至 Telegram。")
+return jsonify({"status": "success", "message": "Message relayed to Telegram"}), 200
+else:
+return jsonify({"status": "error", "message": "Failed to send message via Telegram API"}), 500
+except Exception as e:
+print(f"【伺服器錯誤】處理 Webhook 時發生例外: {e}")
+return jsonify({"status": "error", "message": f"Server error: {str(e)}"}), 500
+if name == 'main':
+# 注意：在生產環境中，您需要將此應用程式部署到公共可訪問的伺服器，
+# 並確保使用 HTTPS（例如 Heroku, AWS, Google Cloud 或使用 ngrok 進行測試）。
+print("--- SMS 轉發 Webhook 接收器已啟動 ---")
+print(f"請將您的外部服務指向此 Webhook URL: /sms_webhook")
+app.run(host='0.0.0.0', port=5000)
+
